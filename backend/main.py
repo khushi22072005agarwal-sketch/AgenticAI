@@ -4,7 +4,8 @@ import os
 import uuid
 from pathlib import Path
 
-import httpx
+from google import genai
+from google.genai import types
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -31,36 +32,25 @@ class ResearchRequest(BaseModel):
 
 
 async def ask_llm(role: str, prompt: str) -> str:
-    """Calls OpenRouter's free model router if a key is set; otherwise returns a demo response."""
-    openrouter_key = os.getenv("OPENROUTER_API_KEY")
+    """Calls Google Gemini via google-genai if GEMINI_API_KEY is set; otherwise returns a demo response."""
+    gemini_key = os.getenv("GEMINI_API_KEY")
 
-    async with httpx.AsyncClient(timeout=60.0) as client:
-        if openrouter_key:
-            r = await client.post(
-                "https://openrouter.ai/api/v1/chat/completions",
-                headers={
-                    "Authorization": f"Bearer {openrouter_key}",
-                    "HTTP-Referer": "http://localhost:5173",
-                    "X-Title": "AI Research Assistant",
-                },
-                json={
-                    "model": "openrouter/free",
-                    "messages": [
-                        {"role": "system", "content": f"You are a {role}."},
-                        {"role": "user", "content": prompt},
-                    ],
-                },
+    if gemini_key:
+        try:
+            client = genai.Client(api_key=gemini_key)
+            response = await client.aio.models.generate_content(
+                model="gemini-2.5-flash",
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    system_instruction=f"You are a {role}.",
+                ),
             )
-            if r.is_error:
-                try:
-                    detail = r.json().get("error", {}).get("message", r.text)
-                except ValueError:
-                    detail = r.text
-                raise RuntimeError(f"OpenRouter API returned HTTP {r.status_code}: {detail[:1000]}")
-            answer = r.json().get("choices", [{}])[0].get("message", {}).get("content")
+            answer = response.text
             if not answer:
-                raise RuntimeError(f"OpenRouter returned no text for the {role} response.")
+                raise RuntimeError(f"Gemini returned no text for the {role} response.")
             return answer
+        except Exception as e:
+            raise RuntimeError(f"Gemini API error for {role}: {e}") from e
 
     await asyncio.sleep(1.2)
     return f"[Demo {role}] Summary for: {prompt[:80]}..."
@@ -85,7 +75,7 @@ async def run_agents(job_id: str, topic: str) -> None:
 
         # 3. Writer Agent
         await send("agent_update", {"id": "writer", "status": "running"})
-        if os.getenv("OPENROUTER_API_KEY"):
+        if os.getenv("GEMINI_API_KEY"):
             report = await ask_llm(
                 "Report Writer",
                 f"Write a clean Markdown report on '{topic}' using:\n{notes}\n\n{analysis}",
@@ -93,7 +83,7 @@ async def run_agents(job_id: str, topic: str) -> None:
         else:
             report = (
                 f"# {topic}\n\n"
-                f"> *Demo Mode (add `OPENROUTER_API_KEY` in `backend/.env` for live AI)*\n\n"
+                f"> *Demo Mode (add `GEMINI_API_KEY` in `backend/.env` for live AI)*\n\n"
                 f"## Key Findings\n- Rapid adoption and innovation in **{topic}**.\n"
                 f"- Multi-agent workflows break complex tasks into Research, Analysis, and Writing.\n\n"
                 f"## Conclusion\n**{topic}** benefits from clear structure and real-time observability."
