@@ -39,7 +39,7 @@ async def ask_llm(role: str, prompt: str) -> str:
         try:
             client = genai.Client(api_key=gemini_key)
             response = await client.aio.models.generate_content(
-                model="gemini-2.5-flash",
+                model="models/gemini-3.5-flash-lite",
                 contents=prompt,
                 config=types.GenerateContentConfig(
                     system_instruction=f"You are a {role}.",
